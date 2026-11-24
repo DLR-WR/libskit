@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import zipfile
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -14,6 +15,7 @@ import numpy as np
 
 from .spectrum import Spectrum
 from .wavelengths import air_to_vacuum
+from .calibration import AryCalibration, ALSBackground
 
 
 # ── Data structures ──────────────────────────────────────────────────
@@ -25,20 +27,17 @@ class OrderData:
     wavelengths: np.ndarray
     intensities: np.ndarray
     pixels: np.ndarray
+    wavelength_medium: str = "air"
+
+
+@dataclass
+class CalibratedOrderData(OrderData):
+    raw_wavelengths: np.ndarray = field(default_factory=lambda: np.empty(0))
+    calibrated_intensities: np.ndarray = field(default_factory=lambda: np.empty(0))
+    excluded_pixels: np.ndarray = field(default_factory=lambda: np.empty(0))
 
 
 # ── AryReader ────────────────────────────────────────────────────────
-
-# Default bilinear wavelength-correction coefficients for the Aryelle 200.
-# Fitted from 148 Fe I/II lines matched to correct vacuum→air references
-# (taleb21 5 µs late-delay data, all pixels):
-#   Δλ(p, λ) = a·p + b·λ + c   [nm]
-# where Δλ = λ_measured − λ_true, so  λ_corrected = λ_measured − Δλ.
-# Residual σ = 0.0105 nm.
-_DEFAULT_WL_COEFF_A = 4.468845e-06   # nm / pixel
-_DEFAULT_WL_COEFF_B = -4.802578e-05  # dimensionless
-_DEFAULT_WL_COEFF_C = -1.890736e-02  # nm
-
 
 class AryReader:
     """Reader for Aryelle .ary (LTB Berlin) echelle spectrometer files.
@@ -54,13 +53,21 @@ class AryReader:
         Bilinear wavelength-correction coefficients ``(a, b, c)`` such
         that ``Δλ = a·pixel + b·λ + c``.  The corrected wavelength is
         ``λ_corr = λ_raw − Δλ``.  Pass ``None`` to skip correction
-        (return raw manufacturer calibration).  Defaults to the
-        Aryelle 200 coefficients fitted from Fe lamp lines.
+        (return raw manufacturer calibration). Defaults to None; explicit
+        legacy coefficients remain supported with a deprecation warning.
+    calibration : AryCalibration, optional
+        External intensity response on raw air nm and a direct raw-to-vacuum
+        wavelength map. Calibrated orders and spectrum use vacuum nm.
+    background : ALSBackground, optional
+        Estimate and subtract background once on the whole stitched spectrum.
+        Per-order access returns calibrated intensities without subtraction.
+    response_coverage : {'error', 'crop'}
+        Reject unsupported response pixels, or explicitly crop with warnings.
 
     Examples
     --------
     >>> reader = AryReader("measurement.ary")
-    >>> spectrum = reader.spectrum()          # stitched, corrected
+    >>> spectrum = reader.spectrum()          # raw air unless calibration supplied
     >>> for order in reader.orders:           # per-order access
     ...     print(order.order, order.wavelengths[0])
     """
@@ -68,14 +75,27 @@ class AryReader:
     def __init__(
         self,
         path: str | Path,
-        wl_correction: Optional[tuple[float, float, float]] = (
-            _DEFAULT_WL_COEFF_A,
-            _DEFAULT_WL_COEFF_B,
-            _DEFAULT_WL_COEFF_C,
-        ),
+        wl_correction: Optional[tuple[float, float, float]] = None,
+        *,
+        calibration: AryCalibration | None = None,
+        background: ALSBackground | None = None,
+        response_coverage: str = "error",
     ):
+        if calibration is not None and wl_correction is not None:
+            raise ValueError("Use calibration or legacy wl_correction, not both")
+        if background is not None and calibration is None:
+            raise ValueError("Background processing requires explicit calibration")
+        if response_coverage not in ("error", "crop"):
+            raise ValueError("response_coverage must be 'error' or 'crop'")
+        if wl_correction is not None:
+            warnings.warn("wl_correction is a legacy air-output map; use AryCalibration "
+                          "with externally derived vacuum coefficients instead",
+                          DeprecationWarning, stacklevel=2)
         self.path = Path(path)
         self.wl_correction = wl_correction
+        self.calibration = calibration
+        self.background = background
+        self.response_coverage = response_coverage
         self._wl_raw: np.ndarray
         self._irr_raw: np.ndarray
         self._pix: np.ndarray
@@ -146,6 +166,8 @@ class AryReader:
     @property
     def orders(self) -> List[OrderData]:
         """Per-order spectra, wavelength-corrected and sorted by ascending λ."""
+        if self.calibration is not None:
+            return self._calibrated_orders()
         result = []
         for row in self._aif:
             i0, i1 = int(row["indStart"]), int(row["indEnd"]) + 1
@@ -168,6 +190,35 @@ class AryReader:
             ))
 
         result.sort(key=lambda o: np.median(o.wavelengths))
+        return result
+
+    def _calibrated_orders(self) -> List[CalibratedOrderData]:
+        result = []
+        for raw in self.orders_raw:
+            x, counts, pixels = raw.wavelengths, raw.intensities, raw.pixels
+            if (not np.isfinite(x).all() or not np.isfinite(counts).all()
+                    or not np.isfinite(pixels).all() or not np.all(np.diff(x) > 0)):
+                raise ValueError(f"Invalid raw samples for order {raw.order}")
+            curve = self.calibration.intensity.curve(raw.order)
+            valid = (x >= curve.wavelengths[0]) & (x <= curve.wavelengths[-1])
+            excluded = pixels[~valid].copy()
+            if excluded.size:
+                if self.response_coverage == "error":
+                    raise ValueError(f"Response does not cover {excluded.size} pixels in order {raw.order}")
+                warnings.warn(f"Cropping {excluded.size} unsupported response pixels in order "
+                              f"{raw.order}", UserWarning, stacklevel=2)
+            if valid.sum() < 3:
+                raise ValueError(f"Too few covered samples in order {raw.order}")
+            x, counts, pixels = x[valid], counts[valid], pixels[valid]
+            calibrated = counts / np.interp(x, curve.wavelengths, curve.response)
+            vacuum = self.calibration.wavelength.apply(x, pixels, raw.order)
+            if not np.isfinite(vacuum).all() or not np.all(np.diff(vacuum) > 0):
+                raise ValueError(f"Invalid corrected vacuum axis in order {raw.order}")
+            result.append(CalibratedOrderData(
+                raw.order, vacuum, calibrated, pixels, "vacuum",
+                x, calibrated, excluded,
+            ))
+        result.sort(key=lambda order: np.median(order.wavelengths))
         return result
 
     @property
@@ -202,6 +253,8 @@ class AryReader:
         For each pair of adjacent orders the crossover is placed at the
         midpoint of their overlap region.
         """
+        if not order_list:
+            raise ValueError("No orders to stitch")
         n = len(order_list)
 
         # Crossover wavelengths between adjacent orders
@@ -221,17 +274,41 @@ class AryReader:
             wl_parts.append(o.wavelengths[mask])
             irr_parts.append(o.intensities[mask])
 
-        return np.concatenate(wl_parts), np.concatenate(irr_parts)
+        wl, irr = np.concatenate(wl_parts), np.concatenate(irr_parts)
+        if wl.size == 0 or not np.isfinite(wl).all() or not np.all(np.diff(wl) > 0):
+            raise ValueError("Stitching requires a nonempty strictly increasing wavelength axis")
+        return wl, irr
 
-    def spectrum(self) -> Spectrum:
-        """Return a stitched, wavelength-corrected Spectrum (air wavelengths).
+    @property
+    def stitch_boundaries(self) -> np.ndarray:
+        """Midpoint boundaries in the processed orders' wavelength medium."""
+        orders = self.orders
+        return np.array([(a.wavelengths[-1] + b.wavelengths[0]) / 2
+                         for a, b in zip(orders[:-1], orders[1:])])
 
-        Orders are corrected with the bilinear model, then dissolved at
-        the midpoints of their overlap regions into a single monotonic
-        wavelength array.
+    def spectrum(self, *, wavelength_range: tuple[float, float] | None = None) -> Spectrum:
+        """Return a stitched Spectrum (vacuum when calibration is supplied).
+
+        Calibrated orders are dissolved at corrected-vacuum overlap midpoints.
+        Uncalibrated/legacy use returns air wavelengths; no conversion is
+        applied to direct-to-vacuum maps. An optional wavelength_range selects
+        a usable interval in the output wavelength medium BEFORE optional ALS.
+        ALS is subtracted once on that whole selected spectrum, never per order.
+        Raw and per-order access remain unchanged.
         """
         wl, irr = self._dissolve_orders(self.orders)
-        return Spectrum(wl, irr)
+        spectrum = Spectrum(wl, irr)
+        if wavelength_range is not None:
+            bounds = np.asarray(wavelength_range, dtype=float)
+            if bounds.shape != (2,) or not np.isfinite(bounds).all() or bounds[0] >= bounds[1]:
+                raise ValueError("wavelength_range requires two finite increasing bounds")
+            spectrum = spectrum.crop(*bounds)
+            if spectrum.wavelengths.size == 0:
+                raise ValueError("No samples in the requested wavelength_range")
+        if self.background is not None:
+            return Spectrum(spectrum.wavelengths,
+                            spectrum.irradiance - self.background.estimate(spectrum.irradiance))
+        return spectrum
 
     def spectrum_raw(self) -> Spectrum:
         """Return a stitched Spectrum without wavelength correction."""

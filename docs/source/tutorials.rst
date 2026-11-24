@@ -136,9 +136,67 @@ LTE simulations.
 
     import libskit
 
-    reader  = libskit.AryReader("measurement.ary")
-    spec    = reader.spectrum()
-    cropped = spec.crop(350, 450).normalize("max").to_vacuum()
+    response = libskit.IntensityCalibration.from_npz(
+        "calibration_curve_per_order.npz", coordinates="raw_air_nm")
+    wavelength = libskit.PerOrderCalibration.from_csv("raw_to_vacuum.csv")
+    reader = libskit.AryReader(
+        "measurement.ary",
+        calibration=libskit.AryCalibration(wavelength, response),
+        background=libskit.ALSBackground(smoothing=1e7, asymmetry=0.001),
+        response_coverage="crop",
+    )
+    spec = reader.spectrum(wavelength_range=(285, 850))  # vacuum nm; selected BEFORE ALS
+    cropped = spec.crop(350, 450).normalize("max")
+
+Calibration application
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Calibration derivation remains external. No instrument-specific coefficients
+are bundled or applied by default. ``AryReader(path)`` now returns raw air
+wavelengths; explicit ``wl_correction=(a,b,c)`` retains the deprecated legacy
+air-output path. This is a change from the previous hardcoded default correction.
+``AryCalibration`` requires both intensity and wavelength data. Its processed
+orders and stitched spectrum always use vacuum nm.
+
+Intensity response is interpolated on each order's original raw air grid and
+counts are divided by response **before** wavelength relabelling. Both global
+``wavelength_nm``/``response`` NPZs and per-order NPZs (``order_numbers``,
+``wavelength_nm_order_N``, ``response_order_N``) are supported. A global curve
+cannot represent different blaze responses in overlapping orders. Curves must
+contain strictly increasing coordinates and finite positive response values.
+Unsupported coverage raises by default; explicit ``response_coverage="crop"``
+warns and records removed pixels. No response extrapolation is performed.
+
+``BilinearCalibration(a,b,c)`` maps directly to vacuum as
+``raw - (a*pixel + b*raw + c)``. ``PerOrderCalibration`` uses
+``centre_raw_nm - shift_nm + dispersion*(raw-centre_raw_nm)``. CSV columns are
+``order,centre_raw_nm,shift_nm,dispersion,output_medium`` with ``output_medium``
+equal to ``vacuum``. Old air-output coefficients cannot be relabelled as vacuum.
+Missing orders raise; trend completion must be performed by the external producer.
+
+Optional ALS runs **once on the whole stitched spectrum**, after intensity and
+wavelength calibration and stitching. Supply ``spectrum(wavelength_range=(lo, hi))``
+to select a usable interval **before ALS**; bounds use the output wavelength
+medium (vacuum nm for calibrated imports). By default the entire range is retained.
+Finite positive response alone does not establish a usable measurement:
+low-response detector edges can amplify noise and bias ALS. Range selection
+does not change ``orders`` or ``orders_raw``. ALS operates in sample-index space;
+smoothing values need validation when changing sampling. Negative residuals
+are preserved. Classic ALS estimates a lower envelope: small ``asymmetry`` can
+leave the residual noise systematically positive. Opt in to
+``ALSBackground(center_noise=True)`` to refine the baseline with symmetric
+weights on noise samples. Local 301-sample median/MAD statistics identify
+positive three-sigma peaks; a five-pixel margin excludes their shoulders. The baseline
+is still fitted globally with the same smoothing penalty, not by rolling median
+or separately per order. Intensities and negative residuals are never clipped.
+The default remains classic ALS.
+
+``reader.orders`` returns calibrated orders **without background
+subtraction** and exposes ``raw_wavelengths``, ``calibrated_intensities`` and
+``excluded_pixels`` alongside the processed arrays. ``orders_raw`` remains
+untouched. ``stitch_boundaries`` gives
+corrected-vacuum overlap midpoints. Stitching hard-cuts without averaging or
+resampling and rejects duplicate/nonmonotonic output wavelengths.
 
 **Key APIs:** ``AryReader``, ``Spectrum``, ``SlopingSpectrometer``,
 ``vacuum_to_air``, ``air_to_vacuum``

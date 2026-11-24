@@ -43,6 +43,10 @@ from ._libskit import (
 from .database import Database
 from .spectrum import Spectrum
 from .readers import AryReader, OrderData, ChemCamReader
+from .calibration import (
+    AryCalibration, BilinearCalibration, PerOrderCalibration,
+    IntensityCalibration, ResponseCurve, ALSBackground,
+)
 from .wavelengths import vacuum_to_air, air_to_vacuum
 from .boltzmann_plot import (
     estimate_from_bp_gornushkin,
@@ -239,6 +243,12 @@ __all__ = [
     "readers",
     "wavelengths",
     "AryReader",
+    "AryCalibration",
+    "BilinearCalibration",
+    "PerOrderCalibration",
+    "IntensityCalibration",
+    "ResponseCurve",
+    "ALSBackground",
     "OrderData",
     "vacuum_to_air",
     "air_to_vacuum",
