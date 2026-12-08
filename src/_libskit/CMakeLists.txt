@@ -7,6 +7,7 @@ set(libskit_sources
     Instrument/SlopingSpectrometer.cpp
     Instrument/FFT.cpp
     PlasmaModel/LTEModel.cpp
+    PlasmaModel/LTEModelSphere.cpp
     PlasmaModel/LTELayers.cpp
     PlasmaModel/LTESharedLayers.cpp
     PlasmaModel/LTETimeIntegrated.cpp

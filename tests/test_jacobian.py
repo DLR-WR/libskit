@@ -49,6 +49,13 @@ def _make_experiment(
         init_model = libskit.LTEModel(
             {"Fe": 1.0}, init_temperature, 4e23, 0.4e-3
         )
+    elif model_type == "lte_sphere":
+        true_model = libskit.LTEModelSphere(
+            {"Fe": 1.0}, true_temperature, 5e23, 0.5e-3
+        )
+        init_model = libskit.LTEModelSphere(
+            {"Fe": 1.0}, init_temperature, 4e23, 0.4e-3
+        )
     elif model_type == "lte_layers":
         true_model = libskit.LTELayers(
             [{"Fe": 1.0}, {"Fe": 1.0}],
@@ -233,7 +240,8 @@ class TestJacobianAccuracy:
                 f"Enzyme={J_val:.6e}, FD={J_fd:.6e}, rel_err={rel_error:.2e}"
             )
 
-    def test_jacobian_vs_loss_gradient(self, exp):
+    @pytest.mark.parametrize("model_type", ["lte", "lte_sphere"])
+    def test_jacobian_vs_loss_gradient(self, model_type):
         """Exact MaxNorm-L2 gradient from Jacobian must match get_gradients.
 
         For Loss = ||y_sim/sim_max - y_ref/ref_max||^2 the exact relationship is:
@@ -242,6 +250,7 @@ class TestJacobianAccuracy:
         where peak_idx = argmax(y_sim).  The simpler formula 2*J^T@residual is
         incorrect because it omits the normalization-sensitivity term.
         """
+        exp = _make_experiment(model_type=model_type, instrument_type="generic")
         J = libskit.get_jacobian(exp)
         param_names = exp.get_plasma_model().get_parameter_names()
 
@@ -282,6 +291,7 @@ class TestJacobianMultipleModels:
 
     @pytest.mark.parametrize("model_type", [
         "lte",
+        "lte_sphere",
         "lte_layers",
         "lte_shared_layers",
     ])

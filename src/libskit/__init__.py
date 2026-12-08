@@ -34,6 +34,7 @@ from ._libskit import (  # blackbody_irradiance,; calculate_gradients, calculate
 # Pybind base classes — wrapped below to accept an optional ``db=`` kwarg.
 from ._libskit import (
     LTEModel as _LTEModel_cpp,
+    LTEModelSphere as _LTEModelSphere_cpp,
     LTELayers as _LTELayers_cpp,
     LTESharedLayers as _LTESharedLayers_cpp,
     LTETimeIntegrated as _LTETimeIntegrated_cpp,
@@ -127,6 +128,14 @@ class LTEModel(_LTEModel_cpp):
         super().__init__(*args, **kwargs)
 
 
+class LTEModelSphere(_LTEModelSphere_cpp):
+    """Hemispherical LTE model; see :class:`LTEModel` for ``db`` usage."""
+
+    def __init__(self, *args, db: "Database | None" = None, **kwargs):
+        _activate(db)
+        super().__init__(*args, **kwargs)
+
+
 class LTELayers(_LTELayers_cpp):
     """Stack of LTE layers; see :class:`LTEModel` for ``db`` usage."""
 
@@ -212,6 +221,7 @@ __all__ = [
     "SlopingSpectrometer",
     "Aryelle",
     "LTEModel",
+    "LTEModelSphere",
     "LTELayers",
     "LTESharedLayers",
     "LTETimeIntegrated",

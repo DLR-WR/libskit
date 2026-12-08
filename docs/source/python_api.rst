@@ -77,6 +77,27 @@ Plasma Models
       irradiance = model.calculate_irradiance(wavelengths)
 
 
+.. py:class:: libskit.LTEModelSphere(element_ratio, temperature, electron_density, length)
+
+   LTE plasma model with disk-averaged radiative transfer through a homogeneous
+   hemisphere viewed along its symmetry axis. It accepts the same parameters as
+   :class:`libskit.LTEModel`; ``length`` is the hemisphere radius and maximum
+   chord length. The model's irradiance calculation and autodiff gradients
+   integrate over the projected disk's distribution of chord lengths.
+
+   :param dict element_ratio: Dictionary mapping element symbols to mass ratios.
+   :param float temperature: Plasma temperature in Kelvin.
+   :param float electron_density: Electron number density in m⁻³.
+   :param float length: Hemisphere radius in meters.
+
+   .. code-block:: python
+
+      model = libskit.LTEModelSphere(
+          {"Fe": 1.0}, temperature=10000.0,
+          electron_density=1e23, length=1e-3
+      )
+
+
 .. py:class:: libskit.LTEModelScaled(element_ratio, normalized_temperature, normalized_electron_density, normalized_length, temperature_scale=10000.0, electron_density_scale=1e24, length_scale=1e-3)
 
    Scaled parameter version of LTEModel for gradient descent optimization.

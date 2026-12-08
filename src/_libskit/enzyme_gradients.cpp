@@ -25,6 +25,7 @@
 #include "Instrument/ChemCam.h"
 #include "Instrument/Aryelle.h"
 #include "PlasmaModel/LTEModel.h"
+#include "PlasmaModel/LTEModelSphere.h"
 #include "PlasmaModel/LTELayers.h"
 #include "PlasmaModel/LTESharedLayers.h"
 #include "PlasmaModel/LTETimeIntegrated.h"
@@ -59,6 +60,7 @@ namespace libskit {
 // =====================================================================
 enum EnzymeModelType {
   MODEL_LTE = 0,
+  MODEL_LTE_SPHERE = 1,
   MODEL_LTE_LAYERS = 2,
   MODEL_LTE_TIME_INTEGRATED = 3,
   MODEL_LTE_TWO_TIME = 4,
@@ -579,9 +581,15 @@ struct LTEModelTraits {
                                  std::vector<double> &irradiance,
                                  const double *aki_overrides,
                                  const double *stark_overrides) {
-    physics::compute_irradiance_lte(params[0], params[1], params[2], &params[3],
-                                  data->n_elements, data, wl, n_wl,
-                                  irradiance, aki_overrides, stark_overrides);
+    if (data->model_type == MODEL_LTE_SPHERE) {
+      physics::compute_irradiance_hemisphere(
+          params[0], params[1], params[2], &params[3], data->n_elements, data,
+          wl, n_wl, irradiance, aki_overrides, stark_overrides);
+    } else {
+      physics::compute_irradiance_lte(
+          params[0], params[1], params[2], &params[3], data->n_elements, data,
+          wl, n_wl, irradiance, aki_overrides, stark_overrides);
+    }
   }
 };
 
@@ -895,6 +903,7 @@ static EnzymeLossFn pick_instrument(int instrument_type) {
 static EnzymeLossFn pick_loss_fn(int model_type, int instrument_type) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     return pick_instrument<LTEModelTraits>(instrument_type);
   case MODEL_LTE_LAYERS:
     return pick_instrument<LTELayersTraits>(instrument_type);
@@ -982,6 +991,7 @@ static void dispatch_grad(int model_type, int instrument_type, double *params,
                           const EnzymeConstData *data) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     dispatch_grad_instrument<LTEModelTraits>(instrument_type, params, grads,
                                              aki, stark, data);
     break;
@@ -1032,6 +1042,7 @@ static void dispatch_aki_grad(int model_type, int instrument_type,
                               const EnzymeConstData *data) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     dispatch_aki_grad_instrument<LTEModelTraits>(instrument_type, params, aki,
                                                  daki, stark, data);
     break;
@@ -1083,6 +1094,7 @@ static void dispatch_stark_grad(int model_type, int instrument_type,
                                 const EnzymeConstData *data) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     dispatch_stark_grad_instrument<LTEModelTraits>(instrument_type, params, aki,
                                                    stark, dstark, data);
     break;
@@ -1188,6 +1200,8 @@ build_const_data(const Experiment &experiment) {
       experiment.plasma_model_ptr.get());
   const auto *two_time = dynamic_cast<const LTETwoTime *>(
       experiment.plasma_model_ptr.get());
+  const auto *sphere = dynamic_cast<const LTEModelSphere *>(
+      experiment.plasma_model_ptr.get());
   // NB: LTETimeIntegrated and LTETwoTime inherit from LTEModel,
   // so check them BEFORE LTEModel.
 
@@ -1195,6 +1209,8 @@ build_const_data(const Experiment &experiment) {
     constant_data.model_type = MODEL_LTE_LAYERS;
   } else if (shared) {
     constant_data.model_type = MODEL_LTE_SHARED_LAYERS;
+  } else if (sphere) {
+    constant_data.model_type = MODEL_LTE_SPHERE;
   } else if (time_int) {
     constant_data.model_type = MODEL_LTE_TIME_INTEGRATED;
   } else if (two_time) {
@@ -1498,6 +1514,7 @@ build_const_data(const Experiment &experiment) {
   int base_params = 0;
   switch (constant_data.model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     base_params = 3 + constant_data.n_elements;
     break;
   case MODEL_LTE_LAYERS:
@@ -1532,6 +1549,7 @@ build_param_names(const Experiment &experiment,
 
   switch (data.model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     names.push_back("temperature");
     names.push_back("electron_density");
     names.push_back("length");
@@ -1613,7 +1631,8 @@ fill_params(const Experiment &experiment,
 
   int idx = 0;
   switch (data.model_type) {
-  case MODEL_LTE: {
+  case MODEL_LTE:
+  case MODEL_LTE_SPHERE: {
     const auto *lte = dynamic_cast<const LTEModel *>(
         experiment.plasma_model_ptr.get());
     params[idx++] = lte->temperature;
@@ -1747,6 +1766,7 @@ static EnzymeWeightedForwardFn
 pick_weighted_fn(int model_type, int instrument_type) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     return pick_weighted_instrument<LTEModelTraits>(instrument_type);
   case MODEL_LTE_LAYERS:
     return pick_weighted_instrument<LTELayersTraits>(instrument_type);
@@ -1827,6 +1847,7 @@ static void dispatch_aki_jvp(int model_type, int instrument_type,
                              const double *weights, double *weights_shadow) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     dispatch_aki_jvp_instrument<LTEModelTraits>(instrument_type, params, aki, daki, stark, data, weights, weights_shadow);
     break;
   case MODEL_LTE_LAYERS:
@@ -1876,6 +1897,7 @@ static void dispatch_stark_jvp(int model_type, int instrument_type,
                                double *weights_shadow) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     dispatch_stark_jvp_instrument<LTEModelTraits>(instrument_type, params, aki, stark, dstark, data, weights, weights_shadow);
     break;
   case MODEL_LTE_LAYERS:
@@ -1961,6 +1983,7 @@ static void dispatch_fwd(int model_type, int instrument_type,
                          double *y_sim, double *dy_sim) {
   switch (model_type) {
   case MODEL_LTE:
+  case MODEL_LTE_SPHERE:
     dispatch_fwd_instrument<LTEModelTraits>(
         instrument_type, params, dparams, aki, stark, data, y_sim, dy_sim);
     break;

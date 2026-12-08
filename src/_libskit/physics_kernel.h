@@ -499,6 +499,38 @@ inline void apply_rte_single(const double *wl, long n_wl,
   }
 }
 
+// Disk-averaged response for a homogeneous hemisphere viewed along its axis.
+// The projected-disk weighting gives I/B = 2 ∫₀¹ x(1-exp(-tau*x)) dx.
+inline double hemisphere_response(double tau) {
+  if (std::abs(tau) < 0.1) {
+    // The closed form loses precision near zero; this series also gives the
+    // correct optically-thin limit and derivative at tau = 0.
+    return tau *
+           (2.0 / 3.0 +
+            tau * (-1.0 / 4.0 +
+                   tau * (1.0 / 15.0 +
+                          tau * (-1.0 / 72.0 +
+                                 tau * (1.0 / 420.0 +
+                                        tau * (-1.0 / 2880.0 +
+                                               tau * (1.0 / 22680.0 -
+                                                      tau / 201600.0)))))));
+  }
+  return 1.0 -
+         2.0 * (1.0 - (1.0 + tau) * std::exp(-tau)) / (tau * tau);
+}
+
+inline void apply_rte_hemisphere(const double *wl, long n_wl,
+                                 const std::vector<double> &emission_coeff,
+                                 double temperature, double radius,
+                                 std::vector<double> &irradiance) {
+  irradiance.resize(n_wl);
+  for (long i = 0; i < n_wl; i++) {
+    const double blackbody_intensity = blackbody(wl[i], temperature);
+    const double tau = emission_coeff[i] / blackbody_intensity * radius;
+    irradiance[i] = blackbody_intensity * hemisphere_response(tau);
+  }
+}
+
 // =====================================================================
 // Multilayer RTE update (in-place):
 //   I[i] = I[i] * G + B * (1 - G),  G = exp(-ε[i]/B * L)
@@ -533,6 +565,20 @@ inline void compute_irradiance_lte(double temperature, double electron_density,
                          n_elements, data, wl, n_wl, emission_coeff,
                          aki_overrides, stark_overrides);
   apply_rte_single(wl, n_wl, emission_coeff, temperature, length, irradiance);
+}
+
+inline void compute_irradiance_hemisphere(
+    double temperature, double electron_density, double radius,
+    const double *element_ratios, int n_elements, const PlasmaData *data,
+    const double *wl, long n_wl, std::vector<double> &irradiance,
+    const double *aki_overrides = nullptr,
+    const double *stark_overrides = nullptr) {
+  std::vector<double> emission_coeff;
+  compute_emission_coeff(temperature, electron_density, radius, element_ratios,
+                         n_elements, data, wl, n_wl, emission_coeff,
+                         aki_overrides, stark_overrides);
+  apply_rte_hemisphere(wl, n_wl, emission_coeff, temperature, radius,
+                       irradiance);
 }
 
 } // namespace libskit::physics

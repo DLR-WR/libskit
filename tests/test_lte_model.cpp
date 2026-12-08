@@ -12,6 +12,7 @@
  */
 
 #include "../src/_libskit/libskit.h"
+#include "../src/_libskit/physics_kernel.h"
 #include "gtest/gtest.h"
 #include <cmath>
 
@@ -218,6 +219,31 @@ double get_atomic_mass(const std::string& element) {
         {"Fe", 55.845}, {"Si", 28.085}, {"Ca", 40.078}
     };
     return masses.at(element);
+}
+
+TEST_F(LTEModelTest, HemisphericalTransferAveragesChordLengths) {
+    LTEModelSphere sphere(elements, temperature, electron_density, length);
+    const Eigen::VectorXd emission = sphere.calculate_emission_coefficient(wavelengths);
+    const Eigen::VectorXd irradiance = sphere.calculate_irradiance(wavelengths);
+
+    ASSERT_EQ(irradiance.size(), wavelengths.size());
+    EXPECT_DOUBLE_EQ(physics::hemisphere_response(0.0), 0.0);
+    EXPECT_NEAR(physics::hemisphere_response(1.0), 0.4715177646857693, 1e-14);
+    EXPECT_NEAR(physics::hemisphere_response(1e-8) / 1e-8, 2.0 / 3.0,
+                1e-8);
+
+    for (long i = 0; i < wavelengths.size(); ++i) {
+        const double blackbody =
+            blackbody_radiation(wavelengths[i], temperature);
+        const double tau = emission[i] / blackbody * length;
+        EXPECT_NEAR(irradiance[i],
+                    blackbody * physics::hemisphere_response(tau),
+                    std::abs(irradiance[i]) * 1e-12 + 1e-30);
+    }
+
+    auto cloned = sphere.clone();
+    EXPECT_NE(dynamic_cast<LTEModelSphere *>(cloned.get()), nullptr);
+    EXPECT_EQ(sphere.get_parameter_names(), model->get_parameter_names());
 }
 
 } // namespace libskit

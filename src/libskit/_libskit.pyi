@@ -469,6 +469,26 @@ class LTEModel(PlasmaModel):
     @temperature.setter
     def temperature(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
         ...
+class LTEModelSphere(LTEModel):
+    """
+    LTE plasma model with disk-averaged radiative transfer through a
+    homogeneous hemisphere viewed along its axis.
+    """
+    def __init__(
+        self,
+        arg0: collections.abc.Mapping[str, typing.SupportsFloat | typing.SupportsIndex],
+        arg1: typing.SupportsFloat | typing.SupportsIndex,
+        arg2: typing.SupportsFloat | typing.SupportsIndex,
+        arg3: typing.SupportsFloat | typing.SupportsIndex,
+    ) -> None:
+        ...
+    def calculate_irradiance(
+        self,
+        arg0: typing.Annotated[numpy.typing.ArrayLike, numpy.float64, "[m, 1]"],
+    ) -> typing.Annotated[numpy.typing.NDArray[numpy.float64], "[m, 1]"]:
+        ...
+
+
 class LTEModelScaled(LTEModel):
     """
     

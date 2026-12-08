@@ -643,6 +643,36 @@ PYBIND11_MODULE(_libskit, m) {
       .def("set_parameter", &libskit::LTEModel::set_parameter,
            "Set a parameter value by name");
 
+  py::class_<libskit::LTEModelSphere, libskit::LTEModel>(
+      m, "LTEModelSphere",
+      R"pbdoc(
+          LTE plasma model with disk-averaged radiative transfer through a
+          homogeneous hemisphere viewed along its axis.
+
+          It has the same constructor parameters as LTEModel. ``length`` is
+          interpreted as the hemisphere radius and maximum chord length.
+      )pbdoc")
+      .def(py::init<std::map<std::string, double>, double, double, double>())
+      .def("calculate_irradiance",
+           &libskit::LTEModelSphere::calculate_irradiance)
+      .def("__repr__",
+           [](const libskit::LTEModelSphere &model) {
+             std::stringstream ss;
+             ss << "LTEModelSphere(T = " << model.temperature
+                << ", n_e = " << std::scientific << std::setprecision(5)
+                << model.electron_density << ", L = " << std::fixed
+                << model.length << ", elements = {";
+             bool first = true;
+             for (const auto &[element, ratio] : model.element_ratio) {
+               if (!first)
+                 ss << ", ";
+               first = false;
+               ss << element << ": " << ratio;
+             }
+             ss << "})";
+             return ss.str();
+           });
+
     /*
      * LTELayers class - Multi-layer plasma model.
      *

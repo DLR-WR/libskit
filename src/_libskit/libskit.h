@@ -17,6 +17,7 @@
 #include "AtomicData/constants.h"
 #include "AtomicData/elemental_data.h"
 #include "PlasmaModel/LTEModel.h"
+#include "PlasmaModel/LTEModelSphere.h"
 #include "PlasmaModel/LTELayers.h"
 #include "PlasmaModel/LTESharedLayers.h"
 #include "PlasmaModel/LTETimeIntegrated.h"
